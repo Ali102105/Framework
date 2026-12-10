@@ -1,5 +1,8 @@
 namespace Game.Features;
 
+using Game.Api.Services;
+using Game.Domain;
+using Microsoft.EntityFrameworkCore;
 public static class Program
 {
     public static void Main(string[] args)
@@ -18,8 +21,19 @@ public static class Program
         app.MapControllers();
     }
 
-    private static void ConfigureServices(WebApplicationBuilder builder)
+private static void ConfigureServices(WebApplicationBuilder builder)
+{
+    var connectionString = builder.Configuration
+        .GetConnectionString("DefaultConnection")
+        ?? throw new InvalidOperationException("DefaultConnection ontbreekt.");
+
+    builder.Services.AddDbContext<GameDbContext>(options =>
     {
-        builder.Services.AddControllers();
-    }
+        options.UseLazyLoadingProxies();
+        options.UseMySql(connectionString, ServerVersion.AutoDetect(connectionString));
+    });
+
+    builder.Services.AddScoped<GameService>();
+    builder.Services.AddControllers();
+}
 }

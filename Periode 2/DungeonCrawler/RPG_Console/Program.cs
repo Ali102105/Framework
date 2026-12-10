@@ -1,9 +1,28 @@
-﻿while (true)
+﻿using System.Net.Http.Json;
+
+using var client = new HttpClient
+{
+    BaseAddress = new Uri("http://localhost:5241")
+};
+
+try
+{
+    var status = await client.GetFromJsonAsync<StatusDto>("/api/game/status");
+    Console.WriteLine(status?.Message);
+}
+catch (HttpRequestException)
+{
+    Console.WriteLine("De API is niet bereikbaar. Controleer of de API draait.");
+}
+
+while (true)
 {
     SchrijfInKleur("\n╔════════════════════════════╗", ConsoleColor.DarkCyan);
     SchrijfInKleur("║       DUNGEON CRAWLER      ║", ConsoleColor.Cyan);
     SchrijfInKleur("╚════════════════════════════╝", ConsoleColor.DarkCyan);
     Console.WriteLine("[1] Nieuw spel");
+    Console.WriteLine("[2] Spelinformatie");
+    Console.WriteLine("[3] Spel ophalen");
     Console.WriteLine("[0] Afsluiten");
     Console.Write("Jouw keuze: ");
 
@@ -13,18 +32,41 @@
     {
         break;
     }
-
-    if (keuze == "1")
+    else if (keuze == "2")
     {
-        SpeelDungeon();
+        try
+        {
+            var info = await client.GetFromJsonAsync<GameInfoDto>("/api/game/info");
+
+            if (info is not null)
+            {
+                Console.WriteLine($"\nTitel: {info.Title}");
+                Console.WriteLine($"Omschrijving: {info.Description}");
+                Console.WriteLine($"Aantal levels: {info.LevelCount}");
+            }
+        }
+        catch (HttpRequestException)
+        {
+            SchrijfInKleur(
+                "Kan de spelinformatie niet ophalen. Controleer of de API draait.",
+                ConsoleColor.Yellow);
+        }
+    }
+    else if (keuze == "1")
+    {
+        await StartNieuwSpelAsync(client);
+    }
+    else if (keuze == "3")
+    {
+        await HaalSpelOpAsync(client);
     }
     else
     {
-        SchrijfInKleur("Kies 1 of 0.", ConsoleColor.Yellow);
+        SchrijfInKleur("Kies 1, 2, 3 of 0.", ConsoleColor.Yellow);
     }
 }
 
-static void SpeelDungeon()
+static async Task StartNieuwSpelAsync(HttpClient client)
 {
     Console.Write("\nWat is je spelernaam? ");
     string? naam = Console.ReadLine()?.Trim();
@@ -35,11 +77,98 @@ static void SpeelDungeon()
         return;
     }
 
+    GameResponse? game;
+
+    try
+    {
+        using var response = await client.PostAsJsonAsync(
+            "/api/game", new StartGameRequest(naam));
+
+        if (!response.IsSuccessStatusCode)
+        {
+            SchrijfInKleur(
+                $"Nieuw spel starten mislukt (HTTP {(int)response.StatusCode}).",
+                ConsoleColor.Yellow);
+            return;
+        }
+
+        game = await response.Content.ReadFromJsonAsync<GameResponse>();
+    }
+    catch (HttpRequestException)
+    {
+        SchrijfInKleur("Controleer of de API draait.", ConsoleColor.Yellow);
+        return;
+    }
+
+    if (game is null)
+    {
+        SchrijfInKleur("De API gaf geen spelgegevens terug.", ConsoleColor.Yellow);
+        return;
+    }
+
+    Console.WriteLine($"\n{game.Message}");
+    Console.WriteLine($"Startlocatie: {game.CurrentLocation}");
+    Console.WriteLine($"Game-ID: {game.Id}");
+    SpeelDungeon(naam);
+}
+
+static async Task HaalSpelOpAsync(HttpClient client)
+{
+    Console.Write("\nWelk game-ID wil je ophalen? ");
+
+    if (!int.TryParse(Console.ReadLine(), out int gameId) || gameId <= 0)
+    {
+        SchrijfInKleur("Vul een geldig game-ID in.", ConsoleColor.Yellow);
+        return;
+    }
+
+    try
+    {
+        using var response = await client.GetAsync($"/api/game/{gameId}");
+
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            SchrijfInKleur("Dit spel bestaat niet.", ConsoleColor.Yellow);
+            return;
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            SchrijfInKleur(
+                $"Ophalen mislukt (HTTP {(int)response.StatusCode}).",
+                ConsoleColor.Yellow);
+            return;
+        }
+
+        var game = await response.Content.ReadFromJsonAsync<GameResponse>();
+
+        if (game is null)
+        {
+            SchrijfInKleur("De API gaf geen spelgegevens terug.", ConsoleColor.Yellow);
+            return;
+        }
+
+        Console.WriteLine($"\n{game.Message}");
+        Console.WriteLine($"Game-ID: {game.Id}");
+        Console.WriteLine($"Speler: {game.PlayerName}");
+        Console.WriteLine($"Locatie: {game.CurrentLocation}");
+        Console.WriteLine($"Level: {game.CurrentLevel}");
+        Console.WriteLine($"HP: {game.Health}/{game.MaxHealth}");
+        Console.WriteLine($"Aanval: {game.Attack}");
+        Console.WriteLine($"Afgerond: {(game.IsFinished ? "Ja" : "Nee")}");
+        Console.WriteLine($"Gewonnen: {(game.IsWon ? "Ja" : "Nee")}");
+    }
+    catch (HttpRequestException)
+    {
+        SchrijfInKleur("Controleer of de API draait.", ConsoleColor.Yellow);
+    }
+}
+
+static void SpeelDungeon(string naam)
+{
     int hp = 20;
     bool heeftDrankje = true;
     string[] monsters = { "Goblin", "Skelet", "Draak" };
-
-    Console.WriteLine($"\nWelkom, {naam}. Achter de derde deur ligt de schat.");
 
     for (int kamer = 0; kamer < monsters.Length; kamer++)
     {
@@ -47,7 +176,9 @@ static void SpeelDungeon()
         int monsterHp = 6 + kamer * 3;
         int monsterSchade = 2 + kamer;
 
-        SchrijfInKleur($"\n══ Kamer {kamer + 1} van {monsters.Length} · {monster} ══", ConsoleColor.Cyan);
+        SchrijfInKleur(
+            $"\n══ Kamer {kamer + 1} van {monsters.Length} · {monster} ══",
+            ConsoleColor.Cyan);
 
         while (monsterHp > 0)
         {
@@ -66,7 +197,9 @@ static void SpeelDungeon()
                 case "2":
                     if (!heeftDrankje || hp == 20)
                     {
-                        SchrijfInKleur("Je hebt geen drankje over of je HP is al vol.", ConsoleColor.Yellow);
+                        SchrijfInKleur(
+                            "Je hebt geen drankje over of je HP is al vol.",
+                            ConsoleColor.Yellow);
                         continue;
                     }
 
@@ -97,7 +230,9 @@ static void SpeelDungeon()
 
             if (hp <= 0)
             {
-                SchrijfInKleur("\nGAME OVER · Je gaat terug naar het hoofdmenu.", ConsoleColor.Red);
+                SchrijfInKleur(
+                    "\nGAME OVER · Je gaat terug naar het hoofdmenu.",
+                    ConsoleColor.Red);
                 return;
             }
         }
@@ -121,3 +256,18 @@ static void SchrijfInKleur(string tekst, ConsoleColor kleur)
     Console.WriteLine(tekst);
     Console.ResetColor();
 }
+
+public record StatusDto(string Message);
+public record GameInfoDto(string Title, string Description, int LevelCount);
+public record StartGameRequest(string PlayerName);
+public record GameResponse(
+    int Id,
+    string PlayerName,
+    string CurrentLocation,
+    int CurrentLevel,
+    int Health,
+    int MaxHealth,
+    int Attack,
+    bool IsFinished,
+    bool IsWon,
+    string Message);
